@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "투자품의 수신문서 읽기",
+  "description": "현재 수신문서 목록에서 투자품의를 열어 로컬 검토 파일을 만듭니다. 접수 기능은 없습니다.",
+  "version": "1.0.0",
+  "action": {
+    "default_title": "현재 수신문서 목록 읽기"
+  },
+  "background": {
+    "service_worker": "start.js"
+  },
+  "permissions": [
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://__PORTAL_HOST__/*",
+    "http://__PORTAL_HOST__/*"
+  ]
+}

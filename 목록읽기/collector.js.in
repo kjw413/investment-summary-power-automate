@@ -1,0 +1,70 @@
+// 사용자가 선택한 포털과 여기서 새로 열린 접수 문서만 처리한다.
+async function collectInbox(api,portalId,read,wait,progress){
+  const rows=["BEGIN"],seen=new Set();
+  let n=0,partial=0;
+  const stop=why=>{throw new Error("STOP|"+why)};
+  async function run(tab,mode){
+    let out;
+    try{out=await api.scripting.executeScript({target:{tabId:tab},func:read,args:[mode]})}
+    catch{stop("Chrome에서 "+(tab===portalId?"수신문서":"상세")+" 화면을 읽을 수 없습니다. 사이트 권한을 확인하세요.")}
+    const value=out?.[0]?.result;
+    if(typeof value!=="string"||!value)stop("화면 응답 없음 · "+mode);
+    if(value.startsWith("STOP|"))throw new Error(value);
+    return value;
+  }
+  const inbox=mode=>run(portalId,mode);
+  async function detail(expected,date){
+    const opened=new Set();
+    const add=t=>{if(t.openerTabId===portalId)opened.add(t.id)};
+    api.tabs.onCreated.addListener(add);
+    try{
+      if(await inbox("open")!=="OPENED")stop("제목 열기 응답 확인 필요");
+      for(let attempt=0;attempt<40;attempt++){
+        await wait(400);
+        const tabs=await Promise.all([...opened].map(id=>api.tabs.get(id).catch(()=>null)));
+        const candidates=tabs.filter(t=>t && t.openerTabId===portalId &&
+          /^https?:\/\/__PORTAL_HOST_RE__\/myoffice\/ezapproval\/recei?ve?ui\/recei?ve?_conn_cross\.aspx\?/i.test(t.url||""));
+        if(candidates.length>1)stop("새 상세 창이 여러 개입니다.");
+        const tab=candidates[0];
+        if(!tab||tab.status!=="complete")continue;
+        if(await run(tab.id,"probe")!=="READY")stop("상세 주소와 문서 ID 확인 필요");
+        const title=await run(tab.id,"title");
+        if(title==="WAIT")continue;
+        if(title!==expected)stop("목록과 상세 제목이 다릅니다.");
+        const raw=await run(tab.id,"detail");
+        if(raw==="WAIT")continue;
+        const doc=JSON.parse(raw);
+        const id=[...new URL(tab.url).searchParams].find(([k])=>k.toLowerCase()==="docid")?.[1];
+        if(!id||id!==doc.docid||!doc.title||doc.title.replace(/[\s\u200b\ufeff<>〈〉《》【】[\]()_]/g,"").toLowerCase()!==expected)stop("수집 중 문서가 변경되었습니다.");
+        if(seen.has(id))stop("같은 문서 ID가 반복되었습니다.");
+        const check=await api.tabs.get(tab.id);
+        if(check.url!==tab.url||check.openerTabId!==portalId||check.pendingUrl)stop("상세 창이 변경되었습니다.");
+        // 수집 중 새로 열린 동일 문서만 닫는다. 의견 창이나 기존 창에는 관여하지 않는다.
+        await api.tabs.remove(tab.id);
+        seen.add(id);rows.push("DATE|"+date,JSON.stringify(doc));n++;
+        await wait(400);return;
+      }
+      stop("제목을 연 뒤 새 접수 창을 확인하지 못했습니다. 팝업 표시와 별도 창 여부를 확인하세요.");
+    }finally{api.tabs.onCreated.removeListener(add)}
+  }
+  try{
+    if(await inbox("reset")!=="READY")stop("목록 초기화 실패");
+    for(let i=0;i<400;i++){
+      progress(n,partial);
+      const state=await inbox("prepare");
+      if(state==="DONE")return {n,partial,lines:[...rows,"END"].join("\n")+"\n"};
+      if(state==="WAIT"){await wait(800);continue}
+      if(state==="NEXT"){
+        if(await inbox("advance")!=="WAIT")stop("다음 페이지 확인 필요");
+        await wait(1000);continue;
+      }
+      if(state==="SKIP"){rows.push("PARTIAL");partial++;continue}
+      const date=await inbox("arrival");
+      if(!/^20\d\d[-./]\d{1,2}[-./]\d{1,2}$/.test(date))stop("도착일 확인 필요");
+      await detail(state,date);
+    }
+    stop("목록 확인 횟수 초과");
+  }catch(e){
+    return {error:e.message?.startsWith("STOP|")?e.message.slice(5):"수집 도중 탭 또는 문서 응답이 변경되었습니다.",n,partial};
+  }
+}

@@ -1,0 +1,5 @@
+chrome.action.onClicked.addListener(async tab=>{
+  const target=chrome.runtime.getURL("review.html");
+  const valid=/^https?:\/\/__PORTAL_HOST_RE__\/myoffice\/ezportal\/index_portal\.aspx(?:[?#]|$)/i.test(tab.url||"");
+  await chrome.tabs.create({url:valid?target+"#"+tab.id:target,active:!valid,windowId:tab.windowId});
+});

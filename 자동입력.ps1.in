@@ -1,0 +1,79 @@
+﻿param([string]$Key,[string]$DocumentId,[long]$Until,[ValidateSet("https","http")][string]$Scheme="https")
+$ErrorActionPreference='Stop'
+function Test-ReceiptUri([string]$Address,[string]$Expected,[string]$Protocol="https") {
+    if ($Protocol -cnotin @("https","http") -or !$Address.StartsWith($Protocol+"://")) {return $false}
+    if ($Address -notmatch '^https?://__PORTAL_HOST_RE__/myoffice/ezApproval/ReceivUI/Recev_(?:Conn|End)_Cross\.aspx\?[^#]*$') {return $false}
+    $items=@((($Address -split '\?',2)[1] -split '&') | Where-Object {$_ -match '^DocID='})
+    return ($items.Count -eq 1 -and $items[0] -eq ('DocID='+$Expected))
+}
+function Get-MarkedControl($Root,[string]$Name) {
+    $filter=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$Name)
+    if ($Name -ceq $label) {
+        $type=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Document)
+        $filter=[System.Windows.Automation.AndCondition]::new($filter,$type)
+    }
+    $found=$Root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
+    if ($found.Count -eq 1 -and $found[0].Current.IsEnabled -and !$found[0].Current.IsOffscreen) {return $found[0]}
+}
+function Test-Target($Browser,$Doc,$Edit,$Handle) {
+    if ([InvestForeground]::GetForegroundWindow() -ne $Handle -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -gt $Until+240000) {return $false}
+    if (!$Browser.Current.Name.StartsWith($label+' - ') -or $Doc.Current.Name -cne $label) {return $false}
+    if ($Edit.Current.Name -cne ($label+'-input')) {return $false}
+    return ($Edit.Current.IsPassword -and $Edit.Current.IsEnabled -and !$Edit.Current.IsOffscreen)
+}
+
+try {
+    if ($Key -cnotmatch '^[0-9a-f]{32}$' -or $DocumentId -notmatch '^[0-9]{1,40}$') {exit 1}
+    $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ($Until -lt $now -or $Until -gt $now+181000) {exit 1}
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Security
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class InvestForeground { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }'
+    $label='Invest-'+$Key
+    $path=Join-Path $PSScriptRoot '결재암호.txt'
+    $stamp=[System.IO.File]::GetLastWriteTimeUtc($path)
+    [Console]::Out.WriteLine('READY')
+    [Console]::Out.Flush()
+    $lastState=2
+    $attemptUntil=$Until+240000
+    while ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -lt $attemptUntil) {
+        Start-Sleep -Milliseconds 350
+        $hwnd=[InvestForeground]::GetForegroundWindow()
+        if ($hwnd -eq [IntPtr]::Zero) {continue}
+        try {
+            $chrome=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            if ($chrome.Current.ClassName -ne 'Chrome_WidgetWin_1' -or !$chrome.Current.Name.StartsWith($label+' - ')) {continue}
+            if ((Get-Process -Id $chrome.Current.ProcessId).ProcessName -ne 'chrome') {continue}
+        } catch {continue}
+        $attemptUntil=[Math]::Min($attemptUntil,[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+30000)
+        $lastState=8
+        try {
+            $doc=Get-MarkedControl $chrome $label
+            if (!$doc -or $doc.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) {continue}
+            $box=Get-MarkedControl $doc ($label+'-input')
+            if (!$box -or !(Test-Target $chrome $doc $box $hwnd)) {continue}
+        } catch {continue}
+        try {
+            $address=$doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if (!(Test-ReceiptUri $address $DocumentId $Scheme)) {exit 4}
+        } catch {exit 4}
+        try {
+            $setter=$box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            if ($setter.Current.IsReadOnly) {exit 5}
+        } catch {exit 5}
+        try {
+            if ([System.IO.File]::GetLastWriteTimeUtc($path) -ne $stamp) {exit 6}
+            $snapshot=[System.IO.File]::ReadAllText($path)
+            if (!$snapshot.StartsWith('INVEST-DPAPI-1:')) {exit 6}
+            $cipher=[Convert]::FromBase64String($snapshot.Substring('INVEST-DPAPI-1:'.Length))
+            $salt=[Text.Encoding]::ASCII.GetBytes('InvestRPA-Approval-v1')
+            $bytes=[Security.Cryptography.ProtectedData]::Unprotect($cipher,$salt,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+        } catch {exit 6}
+        try {
+            if (!(Test-Target $chrome $doc $box $hwnd)) {continue}
+            if (!(Test-ReceiptUri ($doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value) $DocumentId $Scheme)) {exit 4}
+            $setter.SetValue([Text.Encoding]::UTF8.GetString($bytes))
+        } catch {exit 7} finally {[Array]::Clear($bytes,0,$bytes.Length)}
+        exit 0
+    }
+    exit $lastState
+} catch {exit 3}
