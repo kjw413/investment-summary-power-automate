@@ -567,7 +567,8 @@ class App:
             label+=f"\n기존 {existing.index}행  {existing.actual_name or '투자명 없음'}"
         elif p.insert_after and p.candidates:
             label+=f"\n기존 세부 건 {len(p.candidates)}개 · 마지막 {p.insert_after}행  {p.candidates[-1].actual_name}"
-        self.detail.set(f"{label}\n최종 승인 {d.stamp or '－'}     계정 {d.account or '－'}     품의금액 {d.approval or '－'}     집행금액 {d.executed or '－'}\n{note}    {p.cells}")
+        amount_label="상단 총금액" if d.kind==ORIG else "품의금액"
+        self.detail.set(f"{label}\n최종 승인 {d.stamp or '－'}     계정 {d.account or '－'}     {amount_label} {d.approval or '－'}     집행금액 {d.executed or '－'}\n{note}    {p.cells}")
     def drop(self):
         i=self.selected()
         if i is not None:

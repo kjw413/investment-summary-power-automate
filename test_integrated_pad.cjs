@@ -376,7 +376,7 @@ function bridge(tmp, pid, auto=false) {
         if(mode==='detail'){
           offset++;
           return JSON.stringify({docid:String(docid),title:title(docid),kind:docid===5?'완료보고':'원안품의',code:codes[docid],
-                                 account:'955701',approval:'432.123',stamp:'2026-12-10 08:30'});
+                                 account:'955701',approval:'432.123',header_total:'432.123',stamp:'2026-12-10 08:30'});
         }
         if(mode==='receipt'){
           const doc = task.document;

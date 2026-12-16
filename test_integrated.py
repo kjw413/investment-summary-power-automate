@@ -21,7 +21,7 @@ from integrated import Session, connect, publish, read, saved_inbox
 def batch(docid="000001"):
     obj = dict(docid=docid, title="<원안품의>_설비_시험_사본 검증용 모의 품의", code="AS012",
                kind=ledger.ORIG, stamp="10-30 08:53", draft="2026-10-29", approval="1234.567",
-               account="955701", readerVersion=4)
+               account="955701", header_total="1234.567", readerVersion=6)
     return "BEGIN\nPARTIAL\nDATE|2026-11-03\n"+json.dumps(obj, ensure_ascii=False)+"\nEND\n"
 
 
@@ -30,6 +30,23 @@ def prepare(path):
 
 
 class Protocol(unittest.TestCase):
+    def test_original_uses_header_total_only(self):
+        path = self.root / "original.jsonl"
+        for total in ("2,345.670", ""):
+            doc = dict(docid="001", kind=ledger.ORIG, code="AH001", title="<원안품의>_생산_시험설비 부품 교체",
+                       header_total=total, approval="23,000", account="524403", stamp="2026-12-16")
+            publish(path, "BEGIN\nDATE|2026-12-16\n"+json.dumps(doc)+"\nEND\n")
+            item, = ledger.read_exchange(path)
+            self.assertEqual(ledger.project_name(item.title), "시험설비 부품 교체")
+            self.assertEqual(item.approval, total)
+            self.assertEqual(item.captured["approval"], total)
+            if total:
+                self.assertEqual(item.validate(ledger.ROUTES)[1], ledger.number(total))
+            else:
+                with self.assertRaisesRegex(ValueError, "상단 총금액"):
+                    item.validate(ledger.ROUTES)
+        self.assertEqual(ledger.project_name("<원안품의>_설비_예시공장"), "")
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

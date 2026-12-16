@@ -45,7 +45,39 @@ check(lateAmount.approval,"3,208");check(lateAmount.executed,"3,200");check(late
 delayed.body.innerText+="\n집행금액 (천원)\n5,900\n";
 check(read(delayed).issue.includes("여러 금액 불일치"),true);
 let origin=read(detailDoc("원안품의"));
-check(origin.approval,"2,800");check(origin.account,"524403");check(origin.kind,"원안품의");
+check(origin.approval,"999");check(origin.header_total,"999");check(origin.account,"524403");check(origin.kind,"원안품의");
+check(origin.issue,"");check(origin.executed,undefined);
+function originalWithTotal(value,withoutBody=true){
+  const d=detailDoc("원안품의");
+  if(withoutBody)d.lines.splice(6);
+  d.lines[5].cells[1].innerText=value;
+  return d;
+}
+const picture=originalWithTotal("2,044(천원)");
+picture.lines[5].cells.unshift(picture.el("투자구분"),picture.el("제조"),picture.el("투자유형"),picture.el("유지보수"));
+check(read(picture).approval,"2,044");check(read(picture).issue,"");
+check(read(originalWithTotal(" 3,456.700 （ 천 원 ） ")).approval,"3,456.700");
+const unitCell=originalWithTotal("1,234");
+unitCell.lines[5].cells.splice(2,0,unitCell.el("(천원)"));
+check(read(unitCell).approval,"1,234");
+const unitLabel=originalWithTotal("23,456");
+unitLabel.lines[5].cells[0].innerText="총 금 액 (천원)";
+check(read(unitLabel).approval,"23,456");
+for(const invalid of ["","-","미정","1,00(천원)","999(원)","900","3 450(천원)","-5(천원)"]){
+  const held=read(originalWithTotal(invalid,false));
+  check(held.approval,"");check(held.issue.includes("상단 총금액"),true);
+}
+const onlyBody=originalWithTotal("",false);
+onlyBody.lines[5].cells.splice(0,2);
+onlyBody.lines.push(page([["총금액","2,800(천원)"]]).lines[0]);
+onlyBody.lines.push(page([["투자코드","AC043","총금액","2,800(천원)"]]).lines[0]);
+check(read(onlyBody).approval,"");
+const ambiguousTotal=originalWithTotal("123(천원)");
+ambiguousTotal.lines[5].cells.push(ambiguousTotal.el("총금액"),ambiguousTotal.el("456(천원)"));
+check(read(ambiguousTotal).approval,"");check(read(ambiguousTotal).issue.includes("불일치"),true);
+const noisyBody=originalWithTotal("123(천원)",false);
+noisyBody.lines.push(page([["품의금액(천원)","456","집행금액(천원)","미정"]]).lines[0]);
+check(read(noisyBody).approval,"123");check(read(noisyBody).issue,"");
 check(read(detailDoc("부분완료보고")).kind,"부분완료보고");
 check(read(detailDoc("원안품의","12-09 08:53 협조")).issue.includes("승인"),true);
 let dupe=detailDoc();dupe.lines.push(page([["투자코드","AS123"]]).lines[0]);check(read(dupe).issue.includes("투자코드"),true);
@@ -53,7 +85,7 @@ let split=detailDoc();split.lines.splice(1,1,...page([["12-07 16:32","12-08 09:3
 check(call(detailDoc(),"detail",popup,"bad.example").startsWith("STOP|"),true);
 check(call(detailDoc(),"detail",portal).startsWith("STOP|"),true);
 let child=detailDoc();let parent=page([]);parent.frames=[{...parent.el("x"),contentDocument:child}];check(read(parent).code,"AC043");
-let form=detailDoc("원안품의");
+let form=detailDoc("완료보고");
 form.lines[8].cells=[form.el("품 의 금 액（천원）"),form.el(""),form.el("")];
 form.lines[8].cells[2].querySelectorAll=q=>q.includes("input")?[{...form.el(""),value:"3,456.700",type:"text"}]:[];
 check(read(form).approval,"3,456.700");
@@ -64,12 +96,12 @@ form.lines[8].cells=[form.el("품의금액(천원)"),form.el("3,456 450")];
 check(read(form).approval,"");
 form.lines[8].cells=[form.el("품의금액(천원)"),form.el("3,456")];
 form.lines.push(page([["품의금액(천원)","4,500"]]).lines[0]);check(read(form).approval,"");
-// 동일 표제가 요약표와 하단 비교표에 함께 있는 경우
-function withComparison(other,which="원안품의"){
-  const d=detailDoc(which);
-  const amount=which==="원안품의"?"품의금액(천원)":"집행금액(천원)";
+// 완료보고의 참고 품의금액과 집행금액 표제가 하단 비교표에도 있는 경우
+function withComparison(other,which="참고"){
+  const d=detailDoc(which==="참고"?"완료보고":which);
+  const amount=which==="참고"?"품의금액(천원)":"집행금액(천원)";
   const summary={},comparison={};
-  d.lines[which==="원안품의"?8:9].cells[1].innerText="123,456";
+  d.lines[which==="참고"?8:9].cells[1].innerText="123,456";
   for(const r of d.lines.slice(6,11))for(const el of r.cells) el.closest=s=>s==="table"?summary:null;
   const extra=page([["구분",amount,other]]).lines[0];
   for(const el of extra.cells)el.closest=s=>s==="table"?comparison:null;
@@ -81,7 +113,8 @@ check(read(twin).approval,"123,456");
 check(read(twin).issue,"");
 check(read(withComparison("비고","완료보고")).executed,"123,456");
 check(read(withComparison("목록")).approval,"123,456");
-for(const extra of ["123,457","1,","1원","-1","미정","없음","천만",""]){
+check(read(withComparison("","완료보고")).executed,"");
+for(const extra of ["123,457","1,","1원","-1","미정","없음","천만"]){
   const bad=read(withComparison(extra));
   check(bad.approval,"");check(bad.issue.includes("품의금액"),true);
 }
@@ -91,17 +124,16 @@ let reverse=withComparison("321,000");reverse.lines[8].cells[1].innerText="비�
 check(read(reverse).approval,"");
 let reversed=withComparison("비고");reversed.lines.splice(6,0,reversed.lines.pop());
 check(read(reversed).approval,"123,456");
-function sameSummary(other,which="원안품의"){
+function sameSummary(other,which="참고"){
   const d=withComparison(other,which);
   const table=d.lines[8].cells[0].closest("table");
   for(const el of d.lines.at(-1).cells) el.closest=s=>s==="table"?table:null;
-  if(which==="원안품의") d.lines.splice(9,1);
   return d;
 }
 const repeated=sameSummary("비고");
 check(read(repeated).approval,"123,456");
 check(read(repeated).issue,"");
-check(read(repeated).readerVersion,5);
+check(read(repeated).readerVersion,6);
 check(read(sameSummary("구분","완료보고")).executed,"123,456");
 const completionHeaders=sameSummary("비고","완료품의");
 const rpt=completionHeaders.lines.at(-1);
@@ -116,7 +148,8 @@ check(read(completionHeaders).issue.includes("여러 금액 불일치"),true);
 const priorHeader=sameSummary("차이");
 priorHeader.lines.splice(6,0,priorHeader.lines.pop());
 check(read(priorHeader).approval,"123,456");
-for(const other of ["","미정","-1","22원","123,457","1,2","미입력","목록"]){
+check(read(sameSummary("","완료보고")).executed,"");
+for(const other of ["미정","-1","22원","123,457","1,2","미입력","목록"]){
   const held=read(sameSummary(other));
   check(held.approval,"");check(held.issue.includes("품의금액"),true);
 }
@@ -125,7 +158,7 @@ noNumber.lines[8].cells[1].innerText="구분";
 check(read(noNumber).approval,"");
 const traceCheck=sameSummary("비고");
 traceCheck.lines[1].cells[2].innerText="대기";
-check(read(traceCheck).trace.money,[
+check(read(traceCheck).trace.money.filter(m=>m[0]==="approval"),[
   ["approval",true,1,7,true,true,false,false],
   ["approval",true,1,2,false,true,true,true]
 ]);
@@ -414,6 +447,13 @@ function simulate(packet,qty=1,action="live",secure=true,port="",pathname=popup,
  details.protocol=secure?"https:":"http:";details.origin=details.protocol+"//"+host+port;
  return new Function('document','mode','location','permit','setTimeout','flowVersion','window','requestKind',receipt)(fake,"receipt",details,auth,()=>{},"R5",w,requestKind);
 }
+const originalTicket={...data,kind:origin.kind,title:origin.title,amount:"2,044"};
+const testOriginal=(amount,body=false)=>simulate(originalTicket,1,"test",true,"",popup,"RECEIVE",()=>originalWithTotal(amount,!body));
+check(testOriginal("2,044(천원)"),"REVIEW");
+check(testOriginal("2044(천원)",true),"REVIEW");
+check(testOriginal("2,045(천원)").startsWith("STOP|"),true);
+check(testOriginal("",true).startsWith("STOP|"),true);
+check(receipts,0);
 check(simulate(data,1,"test"),"REVIEW");
 check(buttons.length,1);check(buttons[0].textContent,"닫기");buttons[0].events.click({isTrusted:true});check(receipts,0);
 check(simulate(data,1,"old").startsWith("STOP|"),true);

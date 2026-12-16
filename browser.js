@@ -106,8 +106,7 @@ function ExecuteScript() {
     };
     field("code",["투자코드"],s=>slim(s).toUpperCase());
     field("account",["계정"],slim,doc.kind==="원안품의");
-    // 제목 옆의 총금액·예산금액과 품의금액을 구분하고, 금액 입력란과 단위 셀을 함께 검사한다.
-    doc.readerVersion=5;
+    doc.readerVersion=6;
     const trace={version:doc.readerVersion,money:[],sign:[]};
     const labelsByTable=new Map();
     function summaryCell(e){
@@ -174,9 +173,40 @@ function ExecuteScript() {
       if(values.size>1) issues.push(caption+"(천원) 여러 금액 불일치");
       else if(invalid || (required&&!doc[name])) issues.push(caption+"(천원) 확인");
     }
-    amount("approval","품의금액",doc.kind==="원안품의");
-    amount("executed","집행금액",doc.kind==="완료보고");
-    if(doc.kind==="완료보고"){
+    if(doc.kind==="원안품의"){
+      // 승인 금액은 문서 상단 투자요약의 총금액이다. 본문 이미지와 내역표는 참조하지 않는다.
+      const totals=new Set();
+      const unit="(?:\\(\\s*천\\s*원\\s*\\)|\\[\\s*천\\s*원\\s*\\]|천\\s*원)";
+      const unitOnly=new RegExp("^"+unit+"$");
+      const format=new RegExp("^((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,3})?)\\s*("+unit+")?$");
+      const metadata=row=>row.some(e=>/^(?:투자구분|투자유형|계정코드|계정)$/.test(labelOf(e)));
+      let missing=false,invalid=false;
+      for(const [idx,row] of grid.entries()){
+        for(let i=0;i<row.length;i++){
+          const label=labelOf(row[i]);
+          if(label!=="총금액" && !(label.startsWith("총금액")&&unitOnly.test(label.slice(3))))continue;
+          const table=row[i].closest("table");
+          if(!metadata(row) && ![grid[idx-1],grid[idx+1]].some(r=>
+              r && table && r[0].closest("table")===table && metadata(r)))continue;
+          let n=i+1,hasUnit=label!=="총금액";
+          if(row[n] && unitOnly.test(labelOf(row[n]))){hasUnit=true;n++}
+          const raw=row[n]?normalizeText(valueOf(row[n])).trim().replace(/\s*,\s*/g,","):"";
+          if(!raw){missing=true;continue}
+          const hit=raw.match(format);
+          if(!hit || !(hasUnit || hit[2] || (row[n+1] && unitOnly.test(labelOf(row[n+1]))))){
+            invalid=true;continue;
+          }
+          totals.add(hit[1]);
+        }
+      }
+      doc.approval=doc.header_total="";
+      if(totals.size>1)issues.push("상단 총금액(천원) 여러 값 불일치");
+      else if(invalid)issues.push("상단 총금액 숫자·천원 단위 확인");
+      else if(missing || !totals.size)issues.push("상단 총금액(천원) 없음");
+      else doc.approval=doc.header_total=[...totals][0];
+    }else{
+      amount("approval","품의금액",false);
+      amount("executed","집행금액",true);
       // 화면으로 확인한 완료금액을 대조할 때 쓰는 독립적인 표지 값이다.
       const totals=all(["총금액"]).map(normalizeText);
       const total=totals.length===1 && totals[0].match(
@@ -193,7 +223,7 @@ function ExecuteScript() {
     }
     doc.observed=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
     field("draft",["기안일","기안일자"],s=>flat(s).split(" ")[0],false);
-    field("original_date",["품의승인(실적)","품의승인（실적）"],s=>/^20\d\d[./-]\d{1,2}[./-]\d{1,2}$/.test(s)?s:"",false);
+    if(doc.kind==="완료보고")field("original_date",["품의승인(실적)","품의승인（실적）"],s=>/^20\d\d[./-]\d{1,2}[./-]\d{1,2}$/.test(s)?s:"",false);
     doc.content=(all(["내용"])[0]||"").slice(0,180);
     // 발신 결재선의 마지막 일시를 승인 표시와 연결한다. 서명 이미지나 별도 상태 행도 확인한다.
     const stamps=[];

@@ -51,7 +51,15 @@ def project_name(title):
     # [원안품의]설비_공장_투자명처럼 닫는 괄호 다음의 구분자가 없는 양식도 있다.
     title=re.sub(r"^([\[<【(](?:원안품의|완료품의|완료보고(?:품의)?)[\]>】)])\s*(?=[^_\s])",r"\1_",title)
     parts=re.split(r"\s*_\s*",title,maxsplit=3)
-    if len(parts)!=4 or not re.fullmatch(r"[\[<【(]?(?:원안품의|완료품의|완료보고(?:품의)?)[\]>】)]?",short(parts[0])): return ""
+    if not re.fullmatch(r"[\[<【(]?(?:원안품의|완료품의|완료보고(?:품의)?)[\]>】)]?",short(parts[0])): return ""
+    # 사업장 구간을 생략한 '종류_분류_투자명'도 같은 이름으로 대조한다.
+    if len(parts)==3 and parts[1].strip():
+        name=short(parts[2])
+        if (not ident(name) or name in ROUTES.values()
+                or name.endswith(("공장","사업장","사업소","연구소","본부","지점","본사","사업부","센터","사업장명","투자명"))):
+            return ""
+        return parts[2].strip()
+    if len(parts)!=4: return ""
     return parts[3].strip()
 
 def inserted_investment_name(sheet, name):
@@ -251,6 +259,11 @@ def register_completion_confirmation(doc, executed, approval="", original_date="
     return checked
 
 def capture_doc(doc):
+    # 수집 파일을 다시 열 때도 원안은 상단 총금액만 사용한다.
+    if doc.kind==ORIG and not doc.partial():
+        doc.approval=doc.header_total
+        if not doc.approval and "상단 총금액" not in doc.issue:
+            doc.issue="상단 총금액(천원) 없음 · 원문 재수집 필요"+(" · "+doc.issue if doc.issue else "")
     confirmation=confirmed_completion(doc) if doc.issue==COMPLETE_AMOUNT_MISSING and not doc.executed else None
     if confirmation:
         doc.executed=confirmation["executed"]
@@ -587,7 +600,9 @@ class Ledger:
                 elif d.kind==DONE and not self.layouts[p.sheet].done:
                     issues.append("완료보고 금액 열 없음 · 금액과 완료일 보류")
             if issues:
-                if len(p.candidates)==1: p.row=p.candidates[0].index
+                # 미수집된 분할 원안에 기존 세부 행을 기록 대상으로 표시하지 않는다.
+                if len(p.candidates)==1 and not (d.kind==ORIG and not d.approval):
+                    p.row=p.candidates[0].index
                 raise ValueError(" · ".join(issues))
             p.sheet,amount,date=d.validate(self.routes)
             c=self.layouts[p.sheet]
