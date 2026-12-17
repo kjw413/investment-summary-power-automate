@@ -264,6 +264,15 @@ def capture_doc(doc):
         doc.approval=doc.header_total
         if not doc.approval and "상단 총금액" not in doc.issue:
             doc.issue="상단 총금액(천원) 없음 · 원문 재수집 필요"+(" · "+doc.issue if doc.issue else "")
+    if doc.kind==DONE and doc.header_total and doc.executed:
+        # 이전 버전에서 본문과 상단 금액을 따로 수집한 건은 다시 읽어야 한다.
+        try:
+            same_amount=number(doc.executed)==number(doc.header_total)
+        except ValueError:
+            same_amount=False
+        if not same_amount:
+            warnings=[doc.issue,"이전 수집 집행금액과 상단 총금액 불일치 · 원문 재수집 필요"]
+            doc.issue=", ".join(filter(None,warnings))
     confirmation=confirmed_completion(doc) if doc.issue==COMPLETE_AMOUNT_MISSING and not doc.executed else None
     if confirmation:
         doc.executed=confirmation["executed"]

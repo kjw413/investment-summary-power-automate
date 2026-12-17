@@ -106,7 +106,7 @@ function ExecuteScript() {
     };
     field("code",["투자코드"],s=>slim(s).toUpperCase());
     field("account",["계정"],slim,doc.kind==="원안품의");
-    doc.readerVersion=6;
+    doc.readerVersion=7;
     const trace={version:doc.readerVersion,money:[],sign:[]};
     const labelsByTable=new Map();
     function summaryCell(e){
@@ -121,7 +121,8 @@ function ExecuteScript() {
       const hasBudget=[...names].some(s=>/^예산금액(?:\(천원\)|\[천원\]|천원)?$/.test(s));
       return names.has("투자코드") && (hasBudget || (names.has("내용") && names.has("목적")));
     }
-    function amount(name,caption,required){
+    function readPriorApproval(){
+      const caption="품의금액";
       const values=new Set();
       const rejected=[];
       let hasSummaryValue=false;
@@ -141,19 +142,18 @@ function ExecuteScript() {
         const ok=hasUnit && /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?$/.test(value);
         const summary=summaryCell(row[i]);
         const word=slim(raw);
-        const nextAmountHeader=doc.kind==="완료보고" && name==="approval" &&
-          /^집행금액(?:\(천원\)|\[천원\]|천원)$/.test(word) && n+1<row.length;
+        const nextAmountHeader=/^집행금액(?:\(천원\)|\[천원\]|천원)$/.test(word) && n+1<row.length;
         const header=nextAmountHeader || /^(?:비고|구분|계정|항목|내역|수량|단가|업체|금액|합계|증감|차이|차액|잔액|단위|사유|규격|내용|일정|집행|실적|예산|계획|일자|세액|적요|품명|비율|순번|계정과목)$/.test(word);
         const textOnly=/^[가-힣]{2,12}$/.test(word) && !/(?:원|만|억|천|미정|없음|취소|보류|제외|미입력|미확정|해당없음)$/.test(word);
-        if(trace.money.length<8) trace.money.push([name,hasUnit,n-i,raw.length,ok,summary,header,textOnly]);
+        if(trace.money.length<8) trace.money.push(["approval",hasUnit,n-i,raw.length,ok,summary,header,textOnly]);
         if(ok){
           values.add(value);
           if(summary) hasSummaryValue=true;
-        }else if(hasUnit && (required||raw)){
+        }else if(hasUnit && raw){
           rejected.push({summary,header,textOnly});
         }
       }
-      if(doc.kind==="완료보고" && !values.size && !rejected.length){
+      if(!values.size && !rejected.length){
         // 일부 완료 양식은 표의 셀 대신 본문 텍스트로 금액을 표시한다.
         const letters=caption.split("").join("\\s*");
         const label=new RegExp("(?:^|\\n)\\s*"+letters+
@@ -169,12 +169,12 @@ function ExecuteScript() {
       const invalid=rejected.some(x=>x.summary
         ? !(hasSummaryValue && x.header)
         : !(x.header || (hasSummaryValue && x.textOnly)));
-      doc[name]=values.size===1&&!invalid?[...values][0]:"";
+      doc.approval=values.size===1&&!invalid?[...values][0]:"";
       if(values.size>1) issues.push(caption+"(천원) 여러 금액 불일치");
-      else if(invalid || (required&&!doc[name])) issues.push(caption+"(천원) 확인");
+      else if(invalid) issues.push(caption+"(천원) 확인");
     }
-    if(doc.kind==="원안품의"){
-      // 승인 금액은 문서 상단 투자요약의 총금액이다. 본문 이미지와 내역표는 참조하지 않는다.
+    function readHeaderTotal(){
+      // 문서 상단 투자요약에서 해당 문서의 총금액을 읽는다.
       const totals=new Set();
       const unit="(?:\\(\\s*천\\s*원\\s*\\)|\\[\\s*천\\s*원\\s*\\]|천\\s*원)";
       const unitOnly=new RegExp("^"+unit+"$");
@@ -199,27 +199,26 @@ function ExecuteScript() {
           totals.add(hit[1]);
         }
       }
-      doc.approval=doc.header_total="";
       if(totals.size>1)issues.push("상단 총금액(천원) 여러 값 불일치");
       else if(invalid)issues.push("상단 총금액 숫자·천원 단위 확인");
       else if(missing || !totals.size)issues.push("상단 총금액(천원) 없음");
-      else doc.approval=doc.header_total=[...totals][0];
-    }else{
-      amount("approval","품의금액",false);
-      amount("executed","집행금액",true);
-      // 화면으로 확인한 완료금액을 대조할 때 쓰는 독립적인 표지 값이다.
-      const totals=all(["총금액"]).map(normalizeText);
-      const total=totals.length===1 && totals[0].match(
-        /^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,3})?)\s*\(\s*천\s*원\s*\)$/);
-      if(total)doc.header_total=total[1];
+      else return [...totals][0];
+      return "";
     }
-    if(mode==="detail" && doc.kind==="완료보고" && issues.includes("집행금액(천원) 확인") &&
-        !trace.money.some(item=>item[0]==="executed") && document.readyState){
-      // 제목과 결재선이 먼저 뜨는 창은 본문이 표시될 때까지 다시 읽는다.
+    doc.header_total=readHeaderTotal();
+    if(mode==="detail" && issues.includes("상단 총금액(천원) 없음") && document.readyState){
+      // 제목과 결재선이 먼저 뜨는 창은 상단 투자요약이 표시될 때까지 다시 읽는다.
       const key="data-pad-invest-body-wait";
       const started=Number(document.documentElement.getAttribute(key));
       if(!started)document.documentElement.setAttribute(key,String(Date.now()));
       if(!started || Date.now()-started<5500)return "WAIT";
+    }
+    if(doc.kind==="원안품의"){
+      doc.approval=doc.header_total;
+    }else{
+      doc.executed=doc.header_total;
+      // 참고용 품의금액은 같은 코드의 기존 원안 행을 찾는 데 필요하다.
+      readPriorApproval();
     }
     doc.observed=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
     field("draft",["기안일","기안일자"],s=>flat(s).split(" ")[0],false);

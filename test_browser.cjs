@@ -22,7 +22,7 @@ function call(doc,mode,where=portal,hostname=host){
 function detailDoc(which="완료보고",stamp="12-09 08:53 승인"){
   return page([["발신부서","담당자","팀장"],["12-07 16:32 상신","12-08 10:00 협조",stamp],
    ["기 안 자","테스트"],["기 안 일","2026-12-07"],["제 목","<"+which+">_모의 건"],
-   ["총금액","999(천원)","계정","524403","투자코드","AC043"],
+   ["총금액",which==="원안품의"?"999(천원)":"2,715.510(천원)","계정","524403","투자코드","AC043"],
    ["내용","예제 세부 공사"],["투자코드","AC043","예산금액(천원)","35,000"],
    ["품의금액(천원)","2,800"],["집행금액(천원)","2,715.510"],["품의승인(실적)","2026-11-28","완료(실적)","2026-12-05"],
    ["문서연결","<원안품의>_모의 건"]],"발신부서 기안일 문서번호");
@@ -38,12 +38,15 @@ check(one.stamp,"12-09 08:53");check(one.executed,"2,715.510");check(one.issue,"
 const delayed=detailDoc();
 delayed.lines.splice(8,2);
 delayed.readyState="complete";
+delayed.lines[5].cells[1].innerText="";
 check(call(delayed,"detail",popup),"WAIT");
+delayed.lines[5].cells[1].innerText="3,200(천원)";
 delayed.body.innerText+="\n품의금액 (천원)\n3,208\n집행\u200d금액 （천원）\n3,200\n";
 const lateAmount=read(delayed);
 check(lateAmount.approval,"3,208");check(lateAmount.executed,"3,200");check(lateAmount.issue,"");
 delayed.body.innerText+="\n집행금액 (천원)\n5,900\n";
-check(read(delayed).issue.includes("여러 금액 불일치"),true);
+check(read(delayed).executed,"3,200");
+check(read(delayed).issue,"");
 let origin=read(detailDoc("원안품의"));
 check(origin.approval,"999");check(origin.header_total,"999");check(origin.account,"524403");check(origin.kind,"원안품의");
 check(origin.issue,"");check(origin.executed,undefined);
@@ -111,9 +114,9 @@ function withComparison(other,which="참고"){
 let twin=withComparison("비고");
 check(read(twin).approval,"123,456");
 check(read(twin).issue,"");
-check(read(withComparison("비고","완료보고")).executed,"123,456");
+check(read(withComparison("비고","완료보고")).executed,"2,715.510");
 check(read(withComparison("목록")).approval,"123,456");
-check(read(withComparison("","완료보고")).executed,"");
+check(read(withComparison("","완료보고")).executed,"2,715.510");
 for(const extra of ["123,457","1,","1원","-1","미정","없음","천만"]){
   const bad=read(withComparison(extra));
   check(bad.approval,"");check(bad.issue.includes("품의금액"),true);
@@ -133,22 +136,22 @@ function sameSummary(other,which="참고"){
 const repeated=sameSummary("비고");
 check(read(repeated).approval,"123,456");
 check(read(repeated).issue,"");
-check(read(repeated).readerVersion,6);
-check(read(sameSummary("구분","완료보고")).executed,"123,456");
+check(read(repeated).readerVersion,7);
+check(read(sameSummary("구분","완료보고")).executed,"2,715.510");
 const completionHeaders=sameSummary("비고","완료품의");
 const rpt=completionHeaders.lines.at(-1);
 const duplicateHeader=completionHeaders.el("품의금액(천원)");
 duplicateHeader.closest=rpt.cells[1].closest;
 rpt.cells.splice(1,0,duplicateHeader);
 check(read(completionHeaders).approval,"2,800");
-check(read(completionHeaders).executed,"123,456");
+check(read(completionHeaders).executed,"2,715.510");
 check(read(completionHeaders).issue,"");
 rpt.cells[2].innerText="2,801";
 check(read(completionHeaders).issue.includes("여러 금액 불일치"),true);
 const priorHeader=sameSummary("차이");
 priorHeader.lines.splice(6,0,priorHeader.lines.pop());
 check(read(priorHeader).approval,"123,456");
-check(read(sameSummary("","완료보고")).executed,"");
+check(read(sameSummary("","완료보고")).executed,"2,715.510");
 for(const other of ["미정","-1","22원","123,457","1,2","미입력","목록"]){
   const held=read(sameSummary(other));
   check(held.approval,"");check(held.issue.includes("품의금액"),true);
@@ -883,15 +886,24 @@ function headerOnly(total){
 const confirmedAmount={...data,amount:"3200",confirmedExecution:{total:"3,200",approval:"3208",originalDate:one.original_date}};
 const readHeader=read(headerOnly("3,200"));
 check(readHeader.header_total,"3,200");
-check(readHeader.issue,"집행금액(천원) 확인");
-check(readHeader.executed,"");
+check(readHeader.issue,"");
+check(readHeader.executed,"3,200");
+const blankCompletionTotal=detailDoc();
+blankCompletionTotal.lines[5].cells[1].innerText="";
+check(read(blankCompletionTotal).executed,"");
+check(read(blankCompletionTotal).issue,"상단 총금액(천원) 없음");
+blankCompletionTotal.lines[5].cells[1].innerText="4,000(원)";
+check(read(blankCompletionTotal).executed,"");
+check(read(blankCompletionTotal).issue,"상단 총금액 숫자·천원 단위 확인");
 const verifyHeader=(ticket,fixture)=>simulate(ticket,1,"test",true,"",popup,"RECEIVE",fixture);
 check(verifyHeader(confirmedAmount,()=>headerOnly("3,200")),"REVIEW");
 check(verifyHeader(confirmedAmount,()=>headerOnly("5,800")).startsWith("STOP|"),true);
 check(verifyHeader({...confirmedAmount,id:"0000321"},()=>headerOnly("3,200")).startsWith("STOP|"),true);
-check(verifyHeader({...confirmedAmount,confirmedExecution:undefined},()=>headerOnly("3,200")).startsWith("STOP|"),true);
-check(verifyHeader(confirmedAmount,()=>{
+check(verifyHeader({...confirmedAmount,confirmedExecution:undefined},()=>headerOnly("3,200")),"REVIEW");
+check(verifyHeader({...confirmedAmount,confirmedExecution:undefined},()=>headerOnly("5,800")).startsWith("STOP|"),true);
+check(verifyHeader({...confirmedAmount,confirmedExecution:undefined},()=>blankCompletionTotal).startsWith("STOP|"),true);
+check(verifyHeader({...confirmedAmount,confirmedExecution:undefined},()=>{
   const doc=headerOnly("3,200");
   doc.lines.push(page([["집행금액 (천원)","5,800"]]).lines[0]);
   return doc;
-}).startsWith("STOP|"),true);
+}),"REVIEW");

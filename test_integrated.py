@@ -47,6 +47,20 @@ class Protocol(unittest.TestCase):
                     item.validate(ledger.ROUTES)
         self.assertEqual(ledger.project_name("<원안품의>_설비_예시공장"), "")
 
+    def test_completion_with_legacy_amount_mismatch_requires_recollection(self):
+        path = self.root / "completion.jsonl"
+        document = dict(docid="002", kind=ledger.DONE, code="AH001", title="<완료보고>_설비_예시공장_부품 교체",
+                        header_total="2,345.670", account="524403", stamp="2026-12-17")
+        for executed in ("2345.67", "2300"):
+            payload = dict(document, executed=executed)
+            publish(path, "BEGIN\nDATE|2026-12-17\n"+json.dumps(payload)+"\nEND\n")
+            item, = ledger.read_exchange(path)
+            if executed == "2345.67":
+                self.assertEqual(item.validate(ledger.ROUTES)[1], ledger.number(executed))
+            else:
+                with self.assertRaisesRegex(ValueError, "원문 재수집"):
+                    item.validate(ledger.ROUTES)
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -70,14 +70,10 @@
         money(doc.header_total)===money(confirmed.total) && money(confirmed.total)===money(ticket.amount) &&
         (!confirmed.approval || !doc.approval || money(doc.approval)===money(confirmed.approval)) &&
         (!confirmed.originalDate || !doc.original_date || doc.original_date===confirmed.originalDate);
-      const confirmedMissing=confirmedTotal && doc.issue==="집행금액(천원) 확인" && !doc.executed;
-      const amountMatches=doc.kind==="원안품의"
-        ? !!doc.header_total && money(doc.header_total)===money(ticket.amount)
-        : confirmedMissing || doc.executed===ticket.amount ||
-          (confirmedTotal && !!doc.executed && money(doc.executed)===money(ticket.amount));
+      const amountMatches=!!doc.header_total && money(doc.header_total)===money(ticket.amount);
       if(!doc.docid||doc.docid!==ticket.id||doc.title!==ticket.title||doc.code!==ticket.code||
         doc.stamp!==ticket.stamp||doc.kind!==ticket.kind||!["원안품의","완료보고"].includes(doc.kind)||
-        doc.account!==ticket.account||(confirmed&&!confirmedTotal)||(doc.issue&&!optionalIssue&&!confirmedMissing)||!amountMatches)
+        doc.account!==ticket.account||(confirmed&&!confirmedTotal)||(doc.issue&&!optionalIssue)||!amountMatches)
         throw Error("저장한 문서의 ID·제목·코드·결재·금액과 일치하지 않습니다");
       const candidates=actionButtons(document,"접수");
       if(actionButtons(document,"결재올림").length)throw Error("이미 결재올림 단계입니다. 접수를 반복하지 마세요");
